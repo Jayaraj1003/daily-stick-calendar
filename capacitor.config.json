@@ -1,0 +1,15 @@
+{
+  "appId": "com.daystick.calendar",
+  "appName": "DayStick",
+  "webDir": "www",
+  "bundledWebRuntime": false,
+  "backgroundColor": "#f6f3ed",
+  "android": {
+    "backgroundColor": "#f6f3ed",
+    "allowMixedContent": false,
+    "captureInput": true
+  },
+  "server": {
+    "androidScheme": "https"
+  }
+}

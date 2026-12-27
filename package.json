@@ -1,0 +1,21 @@
+{
+  "name": "daystick-calendar",
+  "version": "1.0.0",
+  "private": true,
+  "description": "DayStick — 365-Day Continuous Sticker Calendar (PWA + Capacitor Android)",
+  "type": "module",
+  "scripts": {
+    "serve": "node server.mjs",
+    "icons": "node scripts/generate-icons.mjs",
+    "build:web": "node scripts/copy-web.mjs",
+    "cap:sync": "npm run build:web && npx cap sync android",
+    "cap:open": "npx cap open android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^9.2.1",
+    "@capacitor/core": "^9.2.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.2.1"
+  }
+}

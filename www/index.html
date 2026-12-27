@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light" data-sticker="emerald">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f766e" id="meta-theme-color" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="DayStick" />
+  <title>DayStick — 365-Day Continuous Sticker Calendar</title>
+  <meta name="description" content="Daily sticker savings calendar with continuous day numbering from 1 to 365 (Month 2 starts at 32, 33…) and exact-amount matching." />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Bar -->
+    <header class="topbar" aria-label="Application header">
+      <div class="brand-group">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="22" height="22" fill="none">
+            <rect x="3" y="4" width="26" height="25" rx="6" stroke="currentColor" stroke-width="2.4" />
+            <path d="M3 11.5h26" stroke="currentColor" stroke-width="2.2" />
+            <path d="M10.5 20.5l3.6 3.5 7.4-7.5" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title-row">
+            <h1 class="brand-title">DayStick</h1>
+            <span class="brand-pill" id="year-days-badge">365 days</span>
+          </div>
+          <p class="brand-subtitle">Continuous day numbering · Month 2 starts at 32</p>
+        </div>
+      </div>
+
+      <div class="topbar-center">
+        <div class="year-switcher" role="group" aria-label="Select year">
+          <button type="button" class="icon-btn" id="prev-year-btn" aria-label="Previous year" title="Previous year">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+          </button>
+          <span class="year-label" id="current-year-label">2026</span>
+          <button type="button" class="icon-btn" id="next-year-btn" aria-label="Next year" title="Next year">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>
+          </button>
+        </div>
+
+        <nav class="view-tabs" role="tablist" aria-label="Calendar views">
+          <button type="button" class="tab-btn is-active" role="tab" aria-selected="true" data-view="year">Year</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-view="month">Month</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-view="board">1–365</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-view="log">Log</button>
+        </nav>
+      </div>
+
+      <div class="topbar-actions">
+        <button type="button" class="primary-btn install-btn hidden" id="install-app-btn" title="Install DayStick app">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M5 21h14"/></svg>
+          <span class="btn-label">Install</span>
+        </button>
+        <button type="button" class="ghost-btn" id="print-btn" title="Print sticker calendar">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+          <span class="btn-label">Print</span>
+        </button>
+        <button type="button" class="ghost-btn" id="settings-btn" title="Settings & data backup" aria-label="Open settings">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span class="btn-label">Settings</span>
+        </button>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <!-- Progress Summary Strip -->
+      <section class="summary-card" aria-label="Savings progress summary">
+        <div class="stats-grid">
+          <div class="stat-item stat-primary">
+            <span class="stat-label">Total Stuck</span>
+            <strong class="stat-value" id="stat-total-stuck">₹0</strong>
+            <span class="stat-sub" id="stat-goal-ratio">of ₹66,795 goal</span>
+          </div>
+          <div class="stat-item">
+            <span class="stat-label">Days Completed</span>
+            <strong class="stat-value" id="stat-days-done">0 <small>/ 365</small></strong>
+            <span class="stat-sub" id="stat-percent">0.0% stuck</span>
+          </div>
+          <div class="stat-item">
+            <span class="stat-label">Remaining</span>
+            <strong class="stat-value" id="stat-remaining">₹66,795</strong>
+            <span class="stat-sub" id="stat-days-left">365 stickers left</span>
+          </div>
+          <div class="stat-item stat-action">
+            <span class="stat-label">Quick Next Unstuck</span>
+            <div class="quick-next-row">
+              <button type="button" class="quick-stick-btn" id="quick-stick-next-btn">
+                Stick #1 · ₹1
+              </button>
+            </div>
+            <span class="stat-sub" id="stat-next-date">Jan 1</span>
+          </div>
+        </div>
+
+        <div class="progress-wrap">
+          <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progress-track">
+            <div class="progress-fill" id="progress-fill" style="width: 0%"></div>
+            <span class="milestone-tick" style="left: 25%" title="25% milestone"></span>
+            <span class="milestone-tick" style="left: 50%" title="50% milestone"></span>
+            <span class="milestone-tick" style="left: 75%" title="75% milestone"></span>
+          </div>
+          <div class="progress-meta">
+            <span id="streak-meta">Start sticking from any date!</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Exact Amount Smart Matcher -->
+      <section class="matcher-card" aria-label="Match exact amount to sticker">
+        <div class="matcher-top">
+          <div class="matcher-intro">
+            <h2>Stick by Exact Amount</h2>
+            <p>Have exact cash? Type the amount to match & stick from any date.</p>
+          </div>
+
+          <div class="matcher-controls">
+            <div class="amount-input-wrap">
+              <span class="currency-prefix" id="matcher-currency-prefix">₹</span>
+              <input
+                type="number"
+                id="exact-amount-input"
+                min="1"
+                step="1"
+                inputmode="numeric"
+                placeholder="e.g. 32, 100, 250…"
+                aria-label="Enter exact amount you have"
+              />
+              <button type="button" class="clear-input-btn hidden" id="clear-amount-btn" aria-label="Clear amount">×</button>
+            </div>
+
+            <label class="date-chip" title="Calendar date when you stuck this amount">
+              <span class="date-chip-label">Stuck on</span>
+              <input type="date" id="stick-date-input" aria-label="Date you are sticking this amount" />
+            </label>
+          </div>
+        </div>
+
+        <div class="quick-amounts" id="quick-amounts-row" aria-label="Quick amount suggestions"></div>
+
+        <!-- Dynamic Matcher Results -->
+        <div class="matcher-results hidden" id="matcher-results" aria-live="polite"></div>
+      </section>
+
+      <!-- Sub-toolbar: Filter / Interaction Mode / Month Navigator -->
+      <section class="workspace-toolbar" aria-label="Calendar controls">
+        <div class="toolbar-left">
+          <div class="month-nav hidden" id="month-nav-controls">
+            <button type="button" class="icon-btn" id="prev-month-btn" aria-label="Previous month">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+            </button>
+            <div class="month-title-block">
+              <strong id="focused-month-name">February 2026</strong>
+              <span id="focused-month-range">Days 32 – 59 · 28 stickers</span>
+            </div>
+            <button type="button" class="icon-btn" id="next-month-btn" aria-label="Next month">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>
+            </button>
+            <button type="button" class="chip-btn" id="jump-today-btn">Today</button>
+          </div>
+
+          <div class="filter-pills" id="status-filter-pills" role="group" aria-label="Filter stickers">
+            <button type="button" class="chip-btn is-active" data-filter="all">All</button>
+            <button type="button" class="chip-btn" data-filter="unstuck">Unstuck</button>
+            <button type="button" class="chip-btn" data-filter="stuck">Stuck</button>
+          </div>
+        </div>
+
+        <div class="toolbar-right">
+          <div class="mode-toggle" role="group" aria-label="Click action mode">
+            <button type="button" class="mode-btn is-active" data-mode="stick" title="One click sticks or unsticks immediately">
+              ⚡ Quick Stick
+            </button>
+            <button type="button" class="mode-btn" data-mode="details" title="Click any day to edit stuck date or add note">
+              ✎ Details
+            </button>
+          </div>
+          <span class="toolbar-hint" id="toolbar-hint">Click any day to stick · Right-click for details</span>
+        </div>
+      </section>
+
+      <!-- Main View Canvas -->
+      <section class="view-container" id="view-container" aria-live="polite"></section>
+    </main>
+
+    <!-- Print-only Header -->
+    <div class="print-header" aria-hidden="true">
+      <h1 id="print-title">DayStick 2026 — Continuous Sticker Calendar (1 to 365)</h1>
+      <p id="print-subtitle">Month 2 onwards numbered continuously (32, 33…). Total goal: ₹66,795.</p>
+    </div>
+  </div>
+
+  <!-- Day Detail Modal -->
+  <div class="modal-backdrop hidden" id="day-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="day-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <span class="modal-eyebrow" id="day-modal-eyebrow">Month 2 · Continuous Day</span>
+          <h3 id="day-modal-title">Sticker #32</h3>
+        </div>
+        <button type="button" class="icon-btn" id="day-modal-close" aria-label="Close modal">×</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="sticker-preview-row">
+          <div class="big-sticker-badge" id="day-modal-badge">
+            <span class="big-sticker-num" id="day-modal-num">32</span>
+            <span class="big-sticker-date" id="day-modal-real-date">Feb 1</span>
+          </div>
+          <div class="sticker-metrics">
+            <div class="metric-line">
+              <span>Exact Amount</span>
+              <strong id="day-modal-amount">₹32</strong>
+            </div>
+            <div class="metric-line">
+              <span>Status</span>
+              <strong id="day-modal-status">Unstuck</strong>
+            </div>
+            <div class="metric-line">
+              <span>Cumulative (1 → <span id="day-modal-n">32</span>)</span>
+              <strong id="day-modal-cum">₹528</strong>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <label for="day-modal-stuck-date">Date actually stuck on</label>
+          <input type="date" id="day-modal-stuck-date" />
+        </div>
+
+        <div class="form-row">
+          <label for="day-modal-note">Optional note (e.g., where the cash came from)</label>
+          <input type="text" id="day-modal-note" maxlength="120" placeholder="Spare change, bonus, coffee saved…" />
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" class="danger-ghost-btn hidden" id="day-modal-unstick-btn">Unstick</button>
+        <div class="modal-footer-right">
+          <button type="button" class="ghost-btn" id="day-modal-cancel-btn">Cancel</button>
+          <button type="button" class="primary-btn" id="day-modal-save-btn">Stick #32</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings & Backup Modal -->
+  <div class="modal-backdrop hidden" id="settings-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <span class="modal-eyebrow">Customize Your Calendar</span>
+          <h3 id="settings-modal-title">Settings & Backup</h3>
+        </div>
+        <button type="button" class="icon-btn" id="settings-modal-close" aria-label="Close settings">×</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="settings-grid">
+          <div class="form-row">
+            <label for="setting-currency">Currency Symbol</label>
+            <select id="setting-currency">
+              <option value="₹">₹ (INR Rupee)</option>
+              <option value="$">$ (USD Dollar)</option>
+              <option value="€">€ (EUR Euro)</option>
+              <option value="£">£ (GBP Pound)</option>
+              <option value="">None (plain numbers)</option>
+            </select>
+          </div>
+
+          <div class="form-row">
+            <label for="setting-unit">Base Step Unit (default 1)</label>
+            <input type="number" id="setting-unit" min="1" max="10000" step="1" value="1" />
+            <small class="form-help" id="setting-unit-help">Day 1 = 1, Day 2 = 2, Day 32 = 32, Total = 66,795</small>
+          </div>
+
+          <div class="form-row">
+            <label for="setting-start-month">Numbering Starts From</label>
+            <select id="setting-start-month"></select>
+            <small class="form-help">Default: January (Month 2 = February = 32, 33…)</small>
+          </div>
+
+          <div class="form-row">
+            <label for="setting-week-start">Calendar Week Starts</label>
+            <select id="setting-week-start">
+              <option value="0">Sunday</option>
+              <option value="1">Monday</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <label>Sticker Theme Color</label>
+          <div class="swatch-row" id="sticker-swatches">
+            <button type="button" class="swatch-btn is-active" data-sticker="emerald" style="--sw: #0f766e">Emerald</button>
+            <button type="button" class="swatch-btn" data-sticker="terracotta" style="--sw: #c2410c">Terracotta</button>
+            <button type="button" class="swatch-btn" data-sticker="indigo" style="--sw: #4338ca">Indigo</button>
+            <button type="button" class="swatch-btn" data-sticker="amber" style="--sw: #b45309">Amber</button>
+          </div>
+        </div>
+
+        <div class="form-row inline-switch-row">
+          <div>
+            <strong>Appearance</strong>
+            <small class="form-help">Switch between warm paper light and dark mode</small>
+          </div>
+          <button type="button" class="chip-btn" id="theme-toggle-btn">Dark Mode</button>
+        </div>
+
+        <hr class="divider" />
+
+        <div class="backup-section">
+          <strong>Mobile App Install & Offline</strong>
+          <div class="backup-actions">
+            <button type="button" class="primary-btn" id="settings-install-btn">Install App</button>
+            <span class="form-help" id="pwa-status-text" style="align-self:center">Works offline on Android, iOS & Desktop</span>
+          </div>
+        </div>
+
+        <hr class="divider" />
+
+        <div class="backup-section">
+          <strong>Data Backup (Stored Locally in Your Browser)</strong>
+          <div class="backup-actions">
+            <button type="button" class="ghost-btn" id="export-json-btn">Export JSON</button>
+            <button type="button" class="ghost-btn" id="export-csv-btn">Export CSV</button>
+            <label class="ghost-btn file-label">
+              Import JSON
+              <input type="file" id="import-json-input" accept="application/json,.json" hidden />
+            </label>
+            <button type="button" class="danger-ghost-btn" id="reset-year-btn">Clear Year</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Mobile Bottom Navigation Bar -->
+  <nav class="mobile-bottom-nav" aria-label="Mobile navigation">
+    <button type="button" class="bottom-nav-btn is-active" data-view="year" aria-label="Year view">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="3"/><path d="M16 2v4M8 2v4M3 10h18"/><path d="M8 14h2M14 14h2M8 18h2M14 18h2"/></svg>
+      <span>Year</span>
+    </button>
+    <button type="button" class="bottom-nav-btn" data-view="month" aria-label="Month view">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="3"/><path d="M16 2v4M8 2v4M3 10h18"/><circle cx="12" cy="15.5" r="2.2"/></svg>
+      <span>Month</span>
+    </button>
+    <button type="button" class="bottom-nav-fab" id="mobile-amount-fab" aria-label="Enter exact amount">
+      <span id="mobile-fab-symbol">₹</span>
+    </button>
+    <button type="button" class="bottom-nav-btn" data-view="board" aria-label="1 to 365 board">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+      <span>1–365</span>
+    </button>
+    <button type="button" class="bottom-nav-btn" data-view="log" aria-label="Activity log">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5h11M9 12h11M9 19h11"/><circle cx="4.5" cy="5" r="1.2" fill="currentColor"/><circle cx="4.5" cy="12" r="1.2" fill="currentColor"/><circle cx="4.5" cy="19" r="1.2" fill="currentColor"/></svg>
+      <span>Log</span>
+    </button>
+  </nav>
+
+  <!-- Undo Toast -->
+  <div class="toast-region" id="toast-region" aria-live="polite" aria-atomic="true"></div>
+
+  <!-- Confetti Canvas -->
+  <canvas id="confetti-canvas" aria-hidden="true"></canvas>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>
