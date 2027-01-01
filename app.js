@@ -16,6 +16,7 @@
 
   const STORAGE_KEY_SETTINGS = "daystick.settings.v1";
   const STORAGE_KEY_DATA_PREFIX = "daystick.year.v1.";
+  const STORAGE_KEY_LOG_PREFIX = "daystick.log.v1.";
 
   const todayDate = new Date();
   const todayISO = toISODate(todayDate);
@@ -27,6 +28,10 @@
     weekStart: 0,  // 0 = Sunday, 1 = Monday
     theme: "light",
     stickerColor: "emerald",
+    goalMode: "daily",           // "daily" | "lakh" | "custom"
+    customGoal: 100000,          // Used when goalMode === "custom"
+    goalDistribution: "scaled",  // "scaled" (1->365 proportional) | "equal" (goal / days)
+    hasSelectedGoal: false,      // Prompt goal selector on first arrival
   };
 
   const state = {
@@ -38,16 +43,31 @@
     stickDate: todayISO,
     searchAmount: "",
     matchedDays: new Set(),
+    showTotalStuck: false, // Hidden as **** by default; eye icon toggles visibility
     logQuery: "",
+    logFilters: {
+      month: "all",       // "all" | "1".."12"
+      stuckDate: "",      // "" | "YYYY-MM-DD"
+      range: "all",       // "all" | "low" | "mid" | "high"
+      action: "all",      // "all" | "stuck" | "unstuck"
+      notesOnly: false,
+      sort: "serial-asc", // "serial-asc" | "serial-desc" | "day-asc" | "amount-desc"
+    },
     settings: loadSettings(),
-    stuckMap: {}, // { [dayNum]: { stuckOn: "YYYY-MM-DD", note: "", ts: number } }
-    undoStack: [],
+    stuckMap: {},    // Live calendar state: { [dayNum]: { stuckOn: "YYYY-MM-DD", note: "", ts: number } }
+    activityLog: [], // Immutable append-only log: [{ serial, action: "stuck"|"unstuck", dayNum, amount, stuckOn, note, ts }]
     lastStuckDays: new Set(),
     activeModalDay: null,
+    goalDraft: {
+      mode: "daily",
+      customGoal: 100000,
+      distribution: "scaled",
+    },
   };
 
-  // Load year data
+  // Load year data + immutable activity log
   state.stuckMap = loadYearData(state.year);
+  state.activityLog = loadYearLog(state.year, state.stuckMap);
 
   // ---------- Helpers ----------
 
@@ -70,6 +90,26 @@
     if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return "—";
     const [y, m, d] = iso.split("-").map(Number);
     return `${MONTH_SHORT[m - 1]} ${d}, ${y}`;
+  }
+
+  function formatTimeFromTs(ts) {
+    if (!ts || !Number.isFinite(Number(ts))) return "";
+    try {
+      return new Date(Number(ts)).toLocaleTimeString("en-IN", {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hour12: true,
+      }).toUpperCase();
+    } catch {
+      return "";
+    }
+  }
+
+  function formatDateTime(iso, ts) {
+    const datePart = formatReadableDate(iso);
+    const timePart = formatTimeFromTs(ts);
+    return timePart ? `${datePart} · ${timePart}` : datePart;
   }
 
   function formatMoney(amount, withSymbol = true) {
@@ -186,9 +226,79 @@
    *   ...
    *   Month 12 = Dec (335..365, or 336..366 in leap year)
    */
+  /**
+   * Computes exact integer daily amounts across totalDays that ALWAYS sum exactly to targetGoal.
+   * - daily: dayNum * unit (classic 1, 2, 3, ..., 365)
+   * - equal: targetGoal divided evenly across totalDays (largest remainder +1 distribution)
+   * - scaled: targetGoal apportioned proportionally to 1..totalDays (preserves ascending calendar curve!)
+   */
+  function computeDailyAmounts(totalDays, goalMode, customGoal, distribution, unit) {
+    if (goalMode === "daily") {
+      const arr = new Array(totalDays);
+      let sum = 0;
+      for (let d = 1; d <= totalDays; d++) {
+        const val = d * unit;
+        arr[d - 1] = val;
+        sum += val;
+      }
+      return { amounts: arr, totalGoal: sum, targetMode: "daily", distribution: "scaled" };
+    }
+
+    const rawTarget = goalMode === "lakh" ? 100000 : Number(customGoal);
+    const targetGoal = Math.max(totalDays, Math.round(Number.isFinite(rawTarget) ? rawTarget : 100000));
+
+    if (distribution === "equal") {
+      const base = Math.floor(targetGoal / totalDays);
+      const rem = targetGoal - base * totalDays;
+      const arr = new Array(totalDays);
+      for (let i = 0; i < totalDays; i++) {
+        // Put +1 on the first `rem` days (or last `rem` — putting on last keeps small-to-large progression!)
+        arr[i] = i >= totalDays - rem ? base + 1 : base;
+      }
+      return { amounts: arr, totalGoal, targetMode: goalMode, distribution: "equal" };
+    }
+
+    // Proportional / Largest Remainder apportionment (weights 1..totalDays)
+    const weightSum = cumulativeUnits(totalDays);
+    const arr = new Array(totalDays);
+    const fracs = new Array(totalDays);
+    let flooredSum = 0;
+
+    for (let d = 1; d <= totalDays; d++) {
+      const exact = (targetGoal * d) / weightSum;
+      const fl = Math.floor(exact);
+      arr[d - 1] = fl;
+      fracs[d - 1] = { idx: d - 1, frac: exact - fl, d };
+      flooredSum += fl;
+    }
+
+    const rem = targetGoal - flooredSum;
+    // Distribute remaining +1s to largest fractional parts (tie-break: later days first)
+    fracs.sort((a, b) => b.frac - a.frac || b.d - a.d);
+    for (let i = 0; i < rem; i++) {
+      arr[fracs[i].idx] += 1;
+    }
+
+    return { amounts: arr, totalGoal, targetMode: goalMode, distribution: "scaled" };
+  }
+
+  function getActiveGoalTarget(totalDays, opts = state.settings) {
+    const mode = opts.goalMode || "daily";
+    const dist = opts.goalDistribution === "equal" ? "equal" : "scaled";
+    return computeDailyAmounts(totalDays, mode, opts.customGoal, dist, opts.unit);
+  }
+
   function buildCalendarModel(year, startMonth = state.settings.startMonth) {
     const months = [];
     const daysByNum = new Map();
+    let totalDays = 0;
+    for (let offset = 0; offset < 12; offset++) {
+      const calMonth = (startMonth + offset) % 12;
+      const calYear = startMonth + offset >= 12 ? year + 1 : year;
+      totalDays += daysInMonth(calYear, calMonth);
+    }
+
+    const plan = getActiveGoalTarget(totalDays);
     let counter = 1;
 
     for (let offset = 0; offset < 12; offset++) {
@@ -202,7 +312,7 @@
         const dayNum = counter++;
         const dateObj = new Date(calYear, calMonth, dom);
         const iso = toISODate(dateObj);
-        const amount = dayNum * state.settings.unit;
+        const amount = plan.amounts[dayNum - 1];
         const entry = {
           dayNum,
           monthOrder: offset + 1,
@@ -236,10 +346,14 @@
       });
     }
 
-    const totalDays = counter - 1;
-    const totalGoal = cumulativeUnits(totalDays) * state.settings.unit;
-
-    return { months, daysByNum, totalDays, totalGoal };
+    return {
+      months,
+      daysByNum,
+      totalDays,
+      totalGoal: plan.totalGoal,
+      goalMode: plan.targetMode,
+      goalDistribution: plan.distribution,
+    };
   }
 
   // ---------- Storage ----------
@@ -255,6 +369,10 @@
         unit: Math.max(1, Math.floor(Number(parsed.unit) || 1)),
         startMonth: Math.min(11, Math.max(0, Math.floor(Number(parsed.startMonth) || 0))),
         weekStart: parsed.weekStart === 1 ? 1 : 0,
+        goalMode: ["daily", "lakh", "custom"].includes(parsed.goalMode) ? parsed.goalMode : "daily",
+        customGoal: Math.max(365, Math.round(Number(parsed.customGoal) || 100000)),
+        goalDistribution: parsed.goalDistribution === "equal" ? "equal" : "scaled",
+        hasSelectedGoal: Boolean(parsed.hasSelectedGoal),
       };
     } catch {
       return { ...defaultSettings };
@@ -280,18 +398,67 @@
     localStorage.setItem(`${STORAGE_KEY_DATA_PREFIX}${state.year}`, JSON.stringify(state.stuckMap));
   }
 
+  function loadYearLog(year, fallbackStuckMap = {}) {
+    try {
+      const raw = localStorage.getItem(`${STORAGE_KEY_LOG_PREFIX}${year}`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // Ignore parse error and fall through to migration
+    }
+    // Seed initial append-only log from any pre-existing stuckMap entries
+    const migrated = Object.entries(fallbackStuckMap)
+      .map(([dStr, rec]) => ({
+        dayNum: Number(dStr),
+        action: "stuck",
+        amount: Number(dStr) * state.settings.unit,
+        stuckOn: rec?.stuckOn || todayISO,
+        note: rec?.note || "",
+        ts: rec?.ts || Date.now(),
+      }))
+      .filter((e) => Number.isFinite(e.dayNum) && e.dayNum >= 1)
+      .sort((a, b) => (a.ts || 0) - (b.ts || 0) || a.dayNum - b.dayNum)
+      .map((e, idx) => ({ ...e, serial: idx + 1 }));
+    if (migrated.length > 0) {
+      localStorage.setItem(`${STORAGE_KEY_LOG_PREFIX}${year}`, JSON.stringify(migrated));
+    }
+    return migrated;
+  }
+
+  function saveYearLog() {
+    localStorage.setItem(`${STORAGE_KEY_LOG_PREFIX}${state.year}`, JSON.stringify(state.activityLog));
+  }
+
+  function appendLogEntry({ dayNum, action, amount, stuckOn, note, ts }) {
+    const nextSerial = state.activityLog.length > 0
+      ? Math.max(...state.activityLog.map((e) => Number(e.serial) || 0)) + 1
+      : 1;
+    state.activityLog.push({
+      serial: nextSerial,
+      dayNum,
+      action,
+      amount,
+      stuckOn: stuckOn || todayISO,
+      note: note || "",
+      ts: ts || Date.now(),
+    });
+    saveYearLog();
+  }
+
   // ---------- Exact Amount Matcher ----------
 
   function computeExactMatches(rawAmount, model) {
-    const unit = state.settings.unit;
     const amount = Number(rawAmount);
     if (!Number.isFinite(amount) || amount <= 0) return null;
 
     if (!Number.isInteger(amount)) {
-      return { invalidReason: `Enter a whole number amount (step unit is ${formatMoney(unit)}).` };
+      return { invalidReason: "Enter a whole number amount." };
     }
 
-    if (amount % unit !== 0) {
+    if (model.goalMode === "daily" && amount % state.settings.unit !== 0) {
+      const unit = state.settings.unit;
       const lower = Math.floor(amount / unit) * unit;
       const upper = lower + unit;
       return {
@@ -299,20 +466,24 @@
       };
     }
 
-    const targetUnits = amount / unit;
-    const unstuck = [];
+    const unstuckEntries = [];
+    const stuckMatches = [];
+    let remainingAmount = 0;
+
     for (let d = 1; d <= model.totalDays; d++) {
-      if (!state.stuckMap[d]) unstuck.push(d);
+      const entry = model.daysByNum.get(d);
+      if (!state.stuckMap[d]) {
+        unstuckEntries.push(entry);
+        remainingAmount += entry.amount;
+      } else if (entry.amount === amount) {
+        stuckMatches.push(entry);
+      }
     }
-    const unstuckSet = new Set(unstuck);
-    const remainingUnits = unstuck.reduce((a, b) => a + b, 0);
 
-    const exactDay = targetUnits >= 1 && targetUnits <= model.totalDays
-      ? model.daysByNum.get(targetUnits)
-      : null;
-
-    const exactAvailable = Boolean(exactDay && unstuckSet.has(exactDay.dayNum));
-    const exactAlreadyStuck = Boolean(exactDay && !unstuckSet.has(exactDay.dayNum));
+    const exactDay = unstuckEntries.find((e) => e.amount === amount) || null;
+    const exactAvailable = Boolean(exactDay);
+    const exactAlreadyStuck = !exactAvailable && stuckMatches.length > 0;
+    const displayExactDay = exactDay || stuckMatches[0] || null;
 
     const combos = [];
     const seenKeys = new Set();
@@ -326,89 +497,74 @@
       combos.push({ label, days: sorted });
     };
 
-    if (targetUnits <= remainingUnits) {
-      // 1. Consecutive unstuck run: k*a + k*(k-1)/2 = targetUnits
-      for (let k = 2; k <= 12; k++) {
-        const numer = targetUnits - (k * (k - 1)) / 2;
-        if (numer <= 0) break;
-        if (numer % k === 0) {
-          const a = numer / k;
-          if (a >= 1 && a + k - 1 <= model.totalDays) {
-            let allFree = true;
-            const run = [];
-            for (let i = 0; i < k; i++) {
-              const d = a + i;
-              if (!unstuckSet.has(d)) {
-                allFree = false;
-                break;
-              }
-              run.push(d);
-            }
-            if (allFree) {
-              addCombo(`${k} consecutive days`, run);
-              break;
-            }
-          }
+    if (amount <= remainingAmount) {
+      // 1. Consecutive unstuck run (sliding window across day numbers)
+      let runSum = 0;
+      let winStart = 0;
+      for (let i = 0; i < unstuckEntries.length; i++) {
+        if (i > 0 && unstuckEntries[i].dayNum !== unstuckEntries[i - 1].dayNum + 1) {
+          winStart = i;
+          runSum = 0;
+        }
+        runSum += unstuckEntries[i].amount;
+        while (runSum > amount && winStart <= i) {
+          runSum -= unstuckEntries[winStart].amount;
+          winStart++;
+        }
+        if (runSum === amount && i - winStart + 1 >= 2 && i - winStart + 1 <= 12) {
+          addCombo(
+            `${i - winStart + 1} consecutive days`,
+            unstuckEntries.slice(winStart, i + 1).map((e) => e.dayNum)
+          );
+          break;
         }
       }
 
-      // 2. Balanced 2-sticker pairs
+      // 2. 2-sticker pairs matching exact amount using actual day amounts
+      const byAmt = new Map();
+      for (const e of unstuckEntries) {
+        if (!byAmt.has(e.amount)) byAmt.set(e.amount, []);
+        byAmt.get(e.amount).push(e.dayNum);
+      }
+
       let pairCount = 0;
-      const mid = Math.floor(targetUnits / 2);
-      for (let low = mid; low >= 1 && pairCount < 2; low--) {
-        const high = targetUnits - low;
-        if (high === low || high > model.totalDays) continue;
-        if (unstuckSet.has(low) && unstuckSet.has(high)) {
-          addCombo("2-sticker pair", [low, high]);
+      for (const e of unstuckEntries) {
+        if (pairCount >= 2) break;
+        const need = amount - e.amount;
+        if (need <= 0) continue;
+        const candidates = byAmt.get(need);
+        if (!candidates) continue;
+        const partner = candidates.find((d) => d > e.dayNum);
+        if (partner !== undefined) {
+          addCombo("2-sticker pair", [e.dayNum, partner]);
           pairCount++;
         }
       }
 
-      // 3. One largest-possible 2-sticker pair (uses high numbers)
-      if (pairCount === 0 || targetUnits > 60) {
-        for (let high = Math.min(model.totalDays, targetUnits - 1); high > targetUnits / 2; high--) {
-          const low = targetUnits - high;
-          if (low >= 1 && low !== high && unstuckSet.has(low) && unstuckSet.has(high)) {
-            addCombo("Big + small pair", [low, high]);
+      // 3. Large + small 2-sticker pair
+      if (pairCount === 0 || amount > 100) {
+        for (let i = unstuckEntries.length - 1; i >= 0; i--) {
+          const e = unstuckEntries[i];
+          const need = amount - e.amount;
+          if (need <= 0 || need >= e.amount) continue;
+          const candidates = byAmt.get(need);
+          const partner = candidates?.find((d) => d !== e.dayNum);
+          if (partner !== undefined) {
+            addCombo("Big + small pair", [partner, e.dayNum]);
             break;
           }
         }
       }
 
-      // 4. Quick 3-sticker combo (around target/3)
-      if (combos.length < 4 && unstuck.length >= 3) {
-        const third = Math.floor(targetUnits / 3);
-        let found3 = null;
-        for (let i = 0; i < unstuck.length && !found3; i++) {
-          const a = unstuck[i];
-          if (a >= third + 15 && targetUnits > 60) continue;
-          const rem = targetUnits - a;
-          let l = i + 1;
-          let r = unstuck.length - 1;
-          while (l < r) {
-            const sum = unstuck[l] + unstuck[r];
-            if (sum === rem) {
-              found3 = [a, unstuck[l], unstuck[r]];
-              break;
-            } else if (sum < rem) {
-              l++;
-            } else {
-              r--;
-            }
-          }
-        }
-        if (found3) addCombo("3-sticker combo", found3);
-      }
-
-      // 5. Greedy max-first combo (handles large sums like ₹2000!)
-      if (combos.length < 4 && (targetUnits > model.totalDays || combos.length === 0)) {
-        let rem = targetUnits;
+      // 4. Greedy max-first combo (handles large sums cleanly)
+      if (combos.length < 4) {
+        const sortedDesc = [...unstuckEntries].sort((a, b) => b.amount - a.amount || b.dayNum - a.dayNum);
+        let rem = amount;
         const picked = [];
-        for (let i = unstuck.length - 1; i >= 0 && rem > 0; i--) {
-          const d = unstuck[i];
-          if (d <= rem) {
-            picked.push(d);
-            rem -= d;
+        for (const e of sortedDesc) {
+          if (e.amount <= rem) {
+            picked.push(e.dayNum);
+            rem -= e.amount;
           }
           if (picked.length > 25) break;
         }
@@ -420,13 +576,12 @@
 
     return {
       amount,
-      targetUnits,
-      exactDay,
+      exactDay: displayExactDay,
       exactAvailable,
       exactAlreadyStuck,
       combos: combos.slice(0, 4),
-      exceedsRemaining: targetUnits > remainingUnits,
-      remainingAmount: remainingUnits * unit,
+      exceedsRemaining: amount > remainingAmount,
+      remainingAmount,
     };
   }
 
@@ -437,25 +592,33 @@
     const stuckOn = options.stuckOn || state.stickDate || todayISO;
     const note = options.note !== undefined ? options.note : undefined;
 
-    const prevSnapshot = {};
     const changed = [];
     const prevStats = computeStats(model);
+    const baseTs = Date.now();
 
-    for (const d of dayNums) {
-      if (d < 1 || d > model.totalDays) continue;
-      prevSnapshot[d] = state.stuckMap[d] ? { ...state.stuckMap[d] } : null;
+    dayNums.forEach((d, idx) => {
+      if (d < 1 || d > model.totalDays) return;
+      if (state.stuckMap[d]) return;
+      const entryTs = baseTs + idx;
+      const amount = model.daysByNum.get(d).amount;
+      const entryNote = note !== undefined ? note : "";
       state.stuckMap[d] = {
         stuckOn,
-        note: note !== undefined ? note : (state.stuckMap[d]?.note || ""),
-        ts: Date.now(),
+        note: entryNote,
+        ts: entryTs,
       };
+      appendLogEntry({
+        dayNum: d,
+        action: "stuck",
+        amount,
+        stuckOn,
+        note: entryNote,
+        ts: entryTs,
+      });
       changed.push(d);
-    }
+    });
 
     if (!changed.length) return;
-
-    state.undoStack.push({ type: "batch", snapshot: prevSnapshot });
-    if (state.undoStack.length > 40) state.undoStack.shift();
 
     state.lastStuckDays = new Set(changed);
     setTimeout(() => {
@@ -482,42 +645,34 @@
       triggerHaptic(12);
     }
 
-    const totalAmt = changed.reduce((sum, d) => sum + d * state.settings.unit, 0);
+    const totalAmt = changed.reduce((sum, d) => sum + model.daysByNum.get(d).amount, 0);
     const label = changed.length === 1
       ? `Stuck #${changed[0]} (${formatMoney(totalAmt)})`
       : `Stuck ${changed.length} stickers (${formatMoney(totalAmt)})`;
 
     const extra = completedMonth ? ` · ${completedMonth.name} complete!` : "";
-    showToast(`${label}${extra}`, true);
+    showToast(`${label}${extra}`);
     renderAll();
   }
 
   function applyUnstick(dayNum) {
-    if (!state.stuckMap[dayNum]) return;
-    const prevSnapshot = { [dayNum]: { ...state.stuckMap[dayNum] } };
+    const existing = state.stuckMap[dayNum];
+    if (!existing) return;
+    const model = buildCalendarModel(state.year);
+    const amount = model.daysByNum.get(dayNum)?.amount ?? (dayNum * state.settings.unit);
     delete state.stuckMap[dayNum];
-    state.undoStack.push({ type: "batch", snapshot: prevSnapshot });
     saveYearData();
+    // Append-only log: record the unstick event without modifying or deleting prior logs
+    appendLogEntry({
+      dayNum,
+      action: "unstuck",
+      amount,
+      stuckOn: todayISO,
+      note: existing.note || "",
+      ts: Date.now(),
+    });
     triggerHaptic(8);
-    showToast(`Unstuck #${dayNum}`, true);
-    renderAll();
-  }
-
-  function undoLastAction() {
-    const last = state.undoStack.pop();
-    if (!last) {
-      showToast("Nothing to undo", false);
-      return;
-    }
-    for (const [dayKey, prevVal] of Object.entries(last.snapshot)) {
-      if (prevVal === null) {
-        delete state.stuckMap[dayKey];
-      } else {
-        state.stuckMap[dayKey] = prevVal;
-      }
-    }
-    saveYearData();
-    showToast("Undid last change", false);
+    showToast(`Unstuck #${dayNum}`);
     renderAll();
   }
 
@@ -528,11 +683,12 @@
     const completedMonthOrders = new Set();
 
     for (let d = 1; d <= model.totalDays; d++) {
+      const entry = model.daysByNum.get(d);
       if (state.stuckMap[d]) {
         stuckCount++;
-        stuckAmount += d * state.settings.unit;
+        stuckAmount += entry.amount;
       } else if (nextUnstuck === null) {
-        nextUnstuck = model.daysByNum.get(d);
+        nextUnstuck = entry;
       }
     }
 
@@ -560,7 +716,7 @@
   // ---------- Toast ----------
 
   let toastTimer = null;
-  function showToast(message, showUndo = false) {
+  function showToast(message) {
     const region = document.getElementById("toast-region");
     region.innerHTML = "";
     const toast = document.createElement("div");
@@ -568,18 +724,6 @@
     const span = document.createElement("span");
     span.textContent = message;
     toast.appendChild(span);
-
-    if (showUndo && state.undoStack.length > 0) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "toast-undo-btn";
-      btn.textContent = "Undo";
-      btn.addEventListener("click", () => {
-        undoLastAction();
-        region.innerHTML = "";
-      });
-      toast.appendChild(btn);
-    }
 
     region.appendChild(toast);
     clearTimeout(toastTimer);
@@ -701,8 +845,44 @@
       fabSym.textContent = state.settings.currency || "#";
     }
 
-    // Summary Stats
-    document.getElementById("stat-total-stuck").textContent = formatMoney(stats.stuckAmount);
+    // Active Goal Strip
+    const badgeEl = document.getElementById("active-goal-badge");
+    const detailEl = document.getElementById("active-goal-detail");
+    if (badgeEl && detailEl) {
+      if (model.goalMode === "daily") {
+        badgeEl.textContent = "Daily Saving";
+        detailEl.textContent = `1 → ${model.totalDays} continuous calendar · Goal ${formatMoney(model.totalGoal)}`;
+      } else if (model.goalMode === "lakh") {
+        badgeEl.textContent = "₹1 Lakh Goal";
+        detailEl.textContent = `${model.goalDistribution === "equal" ? "Equal per day" : `Scaled 1 → ${model.totalDays}`} · Exact total ${formatMoney(model.totalGoal)}`;
+      } else {
+        badgeEl.textContent = "Custom Goal";
+        detailEl.textContent = `${model.goalDistribution === "equal" ? "Equal per day" : `Scaled 1 → ${model.totalDays}`} · Exact total ${formatMoney(model.totalGoal)}`;
+      }
+    }
+
+    // Summary Stats (Total Stuck masked as **** by default)
+    const totalEl = document.getElementById("stat-total-stuck");
+    const eyeBtn = document.getElementById("toggle-total-btn");
+    const eyeOpen = document.getElementById("eye-icon-open");
+    const eyeClosed = document.getElementById("eye-icon-closed");
+    if (state.showTotalStuck) {
+      totalEl.textContent = formatMoney(stats.stuckAmount);
+      totalEl.classList.remove("is-masked");
+      eyeBtn?.setAttribute("aria-pressed", "true");
+      eyeBtn?.setAttribute("aria-label", "Hide total stuck amount");
+      eyeBtn?.setAttribute("title", "Hide total stuck amount");
+      eyeOpen?.classList.add("hidden");
+      eyeClosed?.classList.remove("hidden");
+    } else {
+      totalEl.textContent = "****";
+      totalEl.classList.add("is-masked");
+      eyeBtn?.setAttribute("aria-pressed", "false");
+      eyeBtn?.setAttribute("aria-label", "Show total stuck amount");
+      eyeBtn?.setAttribute("title", "Show total stuck amount");
+      eyeOpen?.classList.remove("hidden");
+      eyeClosed?.classList.add("hidden");
+    }
     document.getElementById("stat-goal-ratio").textContent = `of ${formatMoney(model.totalGoal)} goal`;
     document.getElementById("stat-days-done").innerHTML = `${stats.stuckCount} <small>/ ${model.totalDays}</small>`;
     document.getElementById("stat-percent").textContent = `${stats.percent.toFixed(1)}% completed`;
@@ -738,11 +918,18 @@
     renderQuickAmounts(model);
     renderMatcherResults(model);
 
-    // Toolbar visibility
+    // Toolbar visibility + live Stuck / Unstuck counts on filter pills
     const monthNav = document.getElementById("month-nav-controls");
     monthNav.classList.toggle("hidden", state.view !== "month");
     const filterPills = document.getElementById("status-filter-pills");
     filterPills.classList.toggle("hidden", state.view === "log");
+
+    const countAllEl = document.getElementById("count-filter-all");
+    const countUnstuckEl = document.getElementById("count-filter-unstuck");
+    const countStuckEl = document.getElementById("count-filter-stuck");
+    if (countAllEl) countAllEl.textContent = String(model.totalDays);
+    if (countUnstuckEl) countUnstuckEl.textContent = String(stats.remainingCount);
+    if (countStuckEl) countStuckEl.textContent = String(stats.stuckCount);
 
     if (state.view === "month") {
       const mo = model.months[state.focusedMonth] || model.months[0];
@@ -755,9 +942,13 @@
       btn.classList.toggle("is-active", btn.dataset.mode === state.clickMode);
     });
     document.getElementById("toolbar-hint").textContent =
-      state.clickMode === "stick"
-        ? "Click any day to stick · Right-click for details"
-        : "Click any day to edit stuck date & note";
+      state.view === "log"
+        ? (state.clickMode === "details"
+            ? "Filter options active · Log history is permanent"
+            : "Switch to Details to show Activity Log filters")
+        : (state.clickMode === "stick"
+            ? "Click unstuck day to stick · Click stuck day for details & Unstick"
+            : "Click any day to view or stick with note");
 
     // Main View
     const container = document.getElementById("view-container");
@@ -774,16 +965,23 @@
 
   function renderQuickAmounts(model) {
     const row = document.getElementById("quick-amounts-row");
-    const u = state.settings.unit;
-    const candidates = [1, 10, 32, 50, 100, 150, 200, 365]
-      .filter((d) => d <= model.totalDays)
-      .slice(0, 8);
+    const candidates = [1, 10, 32, 50, 100, 150, 200, model.totalDays]
+      .filter((d, i, a) => d <= model.totalDays && a.indexOf(d) === i);
 
-    row.innerHTML = `<span class="quick-amt-label">Try:</span>` + candidates.map((d) => {
-      const amt = d * u;
+    const seenAmounts = new Set();
+    const chips = [];
+    for (const d of candidates) {
+      const entry = model.daysByNum.get(d);
+      if (!entry || seenAmounts.has(entry.amount)) continue;
+      seenAmounts.add(entry.amount);
       const isStuck = Boolean(state.stuckMap[d]);
-      return `<button type="button" class="quick-amt-chip" data-amt="${amt}" title="Day #${d} (${isStuck ? "already stuck — finds combos" : "available"})">${formatMoney(amt)}</button>`;
-    }).join("");
+      chips.push(
+        `<button type="button" class="quick-amt-chip" data-amt="${entry.amount}" title="Day #${d} (${isStuck ? "already stuck — finds combos" : "available"})">${formatMoney(entry.amount)}</button>`
+      );
+      if (chips.length >= 8) break;
+    }
+
+    row.innerHTML = `<span class="quick-amt-label">Try:</span>` + chips.join("");
 
     row.querySelectorAll(".quick-amt-chip").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -1001,7 +1199,7 @@
       <span class="tile-real">${entry.dom}</span>
       ${stuck ? `<span class="tile-check" aria-hidden="true">✓</span>` : ""}
       <span class="tile-num">${entry.dayNum}</span>
-      ${state.settings.unit !== 1 ? `<span class="tile-amt">${formatMoney(entry.amount, false)}</span>` : ""}
+      ${(state.settings.goalMode !== "daily" || state.settings.unit !== 1) ? `<span class="tile-amt">${formatMoney(entry.amount)}</span>` : ""}
     `;
 
     wireTileInteractions(btn, entry.dayNum);
@@ -1041,7 +1239,8 @@
         return;
       }
       if (state.stuckMap[dayNum]) {
-        applyUnstick(dayNum);
+        // Clicking an already-stuck day opens its details (locked view)
+        openDayModal(dayNum);
       } else {
         applyStickBatch([dayNum], { stuckOn: state.stickDate });
       }
@@ -1238,25 +1437,87 @@
     container.appendChild(card);
   }
 
-  function renderLogView(container, model) {
-    const entries = Object.entries(state.stuckMap)
-      .map(([dStr, rec]) => {
-        const dayNum = Number(dStr);
+  function getSerializedLogEntries(model) {
+    return state.activityLog
+      .map((rec, idx) => {
+        const dayNum = Number(rec.dayNum);
         const day = model.daysByNum.get(dayNum);
-        return day ? { ...day, ...rec } : null;
+        if (!day) return null;
+        return {
+          ...day,
+          ...rec,
+          serial: Number(rec.serial) || idx + 1,
+          action: rec.action === "unstuck" ? "unstuck" : "stuck",
+          amount: Number.isFinite(Number(rec.amount)) ? Number(rec.amount) : day.amount,
+        };
       })
-      .filter(Boolean)
-      .sort((a, b) => (b.ts || 0) - (a.ts || 0) || b.dayNum - a.dayNum);
+      .filter(Boolean);
+  }
 
+  function hasActiveLogFilters() {
+    const f = state.logFilters;
+    return (
+      state.logQuery.trim() !== "" ||
+      f.month !== "all" ||
+      f.stuckDate !== "" ||
+      f.range !== "all" ||
+      f.action !== "all" ||
+      f.notesOnly ||
+      f.sort !== "serial-asc"
+    );
+  }
+
+  function renderLogView(container, model) {
+    const entries = getSerializedLogEntries(model);
+    const stats = computeStats(model);
+    const stuckLogCount = entries.filter((e) => e.action === "stuck").length;
+    const unstuckLogCount = entries.filter((e) => e.action === "unstuck").length;
+    const f = state.logFilters;
+    const u = state.settings.unit;
     const q = state.logQuery.trim().toLowerCase();
-    const filtered = q
-      ? entries.filter((e) =>
-          String(e.dayNum).includes(q) ||
-          e.shortLabel.toLowerCase().includes(q) ||
-          e.stuckOn.includes(q) ||
-          (e.note || "").toLowerCase().includes(q)
-        )
-      : entries;
+    const showFilters = state.clickMode === "details";
+
+    let filtered = entries.filter((e) => {
+      if (q) {
+        const hay = [
+          String(e.serial),
+          String(e.dayNum),
+          e.action,
+          e.shortLabel,
+          e.fullLabel,
+          e.stuckOn,
+          formatTimeFromTs(e.ts),
+          e.note || "",
+          String(e.amount),
+        ].join(" ").toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      if (showFilters || hasActiveLogFilters()) {
+        if (f.action !== "all" && e.action !== f.action) return false;
+        if (f.month !== "all" && String(e.monthOrder) !== f.month) return false;
+        if (f.stuckDate && e.stuckOn !== f.stuckDate) return false;
+        if (f.range === "low" && e.dayNum > 100) return false;
+        if (f.range === "mid" && (e.dayNum <= 100 || e.dayNum > 200)) return false;
+        if (f.range === "high" && e.dayNum <= 200) return false;
+        if (f.notesOnly && !(e.note || "").trim()) return false;
+      }
+      return true;
+    });
+
+    filtered = [...filtered].sort((a, b) => {
+      switch (f.sort) {
+        case "serial-desc": return b.serial - a.serial;
+        case "day-asc": return a.dayNum - b.dayNum;
+        case "amount-desc": return b.amount - a.amount || a.dayNum - b.dayNum;
+        case "serial-asc":
+        default: return a.serial - b.serial;
+      }
+    });
+
+    const filteredTotal = filtered.reduce((sum, e) => sum + e.amount, 0);
+    const monthOptions = model.months
+      .map((m) => `<option value="${m.order}" ${f.month === String(m.order) ? "selected" : ""}>M${m.order} · ${m.name} (${m.startDay}–${m.endDay})</option>`)
+      .join("");
 
     const card = document.createElement("div");
     card.className = "log-card";
@@ -1264,10 +1525,58 @@
       <div class="log-header">
         <div>
           <h2>Sticker Activity Log (${entries.length})</h2>
-          <span style="font-size:0.8rem;color:var(--ink-muted)">Every sticker you stuck, its continuous day number, and the real date you logged it.</span>
+          <span style="font-size:0.8rem;color:var(--ink-muted)">Permanent history serialized 1, 2, 3… · Currently ${stats.stuckCount} stuck, ${stats.remainingCount} unstuck</span>
         </div>
-        <input type="search" class="log-search" id="log-search-input" placeholder="Search #, month, date, or note…" value="${escapeHtml(state.logQuery)}" />
+        <div class="log-header-actions">
+          <input type="search" class="log-search" id="log-search-input" placeholder="Search S.No, #, action, date, or note…" value="${escapeHtml(state.logQuery)}" />
+          ${!showFilters ? `<button type="button" class="chip-btn" id="open-log-filters-btn" title="Switch to Details view to open log filters">Filters</button>` : ""}
+        </div>
       </div>
+      ${showFilters ? `
+        <div class="log-filter-panel" aria-label="Sticker activity log filters">
+          <div class="log-filter-grid">
+            <label class="log-filter-field">
+              <span>Month</span>
+              <select id="log-filter-month">
+                <option value="all" ${f.month === "all" ? "selected" : ""}>All months</option>
+                ${monthOptions}
+              </select>
+            </label>
+            <label class="log-filter-field">
+              <span>Logged Date</span>
+              <input type="date" id="log-filter-date" value="${escapeHtml(f.stuckDate)}" />
+            </label>
+            <label class="log-filter-field">
+              <span>Amount Range</span>
+              <select id="log-filter-range">
+                <option value="all" ${f.range === "all" ? "selected" : ""}>All amounts</option>
+                <option value="low" ${f.range === "low" ? "selected" : ""}>${formatMoney(1 * u)} – ${formatMoney(100 * u)}</option>
+                <option value="mid" ${f.range === "mid" ? "selected" : ""}>${formatMoney(101 * u)} – ${formatMoney(200 * u)}</option>
+                <option value="high" ${f.range === "high" ? "selected" : ""}>${formatMoney(201 * u)} – ${formatMoney(model.totalDays * u)}</option>
+              </select>
+            </label>
+            <label class="log-filter-field">
+              <span>Sort By</span>
+              <select id="log-filter-sort">
+                <option value="serial-asc" ${f.sort === "serial-asc" ? "selected" : ""}>Serial 1 → N</option>
+                <option value="serial-desc" ${f.sort === "serial-desc" ? "selected" : ""}>Serial N → 1</option>
+                <option value="day-asc" ${f.sort === "day-asc" ? "selected" : ""}>Day # (Low → High)</option>
+                <option value="amount-desc" ${f.sort === "amount-desc" ? "selected" : ""}>Amount (High → Low)</option>
+              </select>
+            </label>
+          </div>
+          <div class="log-filter-footer">
+            <div class="log-filter-toggles">
+              <button type="button" class="chip-btn ${f.action === "all" ? "is-active" : ""}" data-log-action="all">All <span class="pill-count">${entries.length}</span></button>
+              <button type="button" class="chip-btn ${f.action === "stuck" ? "is-active" : ""}" data-log-action="stuck">Stuck <span class="pill-count">${stuckLogCount}</span></button>
+              <button type="button" class="chip-btn ${f.action === "unstuck" ? "is-active" : ""}" data-log-action="unstuck">Unstuck <span class="pill-count">${unstuckLogCount}</span></button>
+              <button type="button" class="chip-btn ${f.notesOnly ? "is-active" : ""}" id="log-filter-notes-btn">With notes</button>
+              ${hasActiveLogFilters() ? `<button type="button" class="chip-btn" id="log-filter-reset-btn">Clear filters</button>` : ""}
+            </div>
+            <span>Calendar: <strong>${stats.stuckCount}</strong> stuck · <strong>${stats.remainingCount}</strong> unstuck · Showing <strong>${filtered.length}</strong> (${formatMoney(filteredTotal)})</span>
+          </div>
+        </div>
+      ` : ""}
       <div class="log-table-wrap" id="log-table-slot"></div>
     `;
 
@@ -1275,8 +1584,8 @@
     if (filtered.length === 0) {
       slot.innerHTML = `
         <div class="empty-state">
-          <strong>${entries.length === 0 ? "No stickers stuck yet" : "No matching entries"}</strong>
-          <p>${entries.length === 0 ? "Enter an exact amount above or click any day on the calendar to stick your first sticker!" : "Try clearing your search filter."}</p>
+          <strong>${entries.length === 0 ? "No stickers logged yet" : "No matching entries"}</strong>
+          <p>${entries.length === 0 ? "Enter an exact amount above or click any day on the calendar to stick your first sticker!" : "Try clearing your search or filter options."}</p>
         </div>
       `;
     } else {
@@ -1284,28 +1593,38 @@
         <table class="log-table">
           <thead>
             <tr>
+              <th>S.No</th>
+              <th>Action</th>
               <th>Sticker #</th>
               <th>Calendar Date</th>
               <th>Amount</th>
-              <th>Stuck On</th>
+              <th>Logged On (Date & Time)</th>
               <th>Note</th>
-              <th></th>
+              <th>Log</th>
             </tr>
           </thead>
           <tbody>
-            ${filtered.map((e) => `
-              <tr>
-                <td><span class="log-sticker-pill">#${e.dayNum}</span></td>
-                <td>${escapeHtml(e.shortLabel)} <small style="color:var(--ink-muted)">(M${e.monthOrder})</small></td>
-                <td><strong>${formatMoney(e.amount)}</strong></td>
-                <td>${escapeHtml(formatReadableDate(e.stuckOn))}</td>
-                <td style="color:var(--ink-secondary)">${escapeHtml(e.note || "—")}</td>
-                <td style="text-align:right;white-space:nowrap;">
-                  <button type="button" class="ghost-btn" data-edit-day="${e.dayNum}" style="padding:4px 9px;font-size:0.76rem">Edit</button>
-                  <button type="button" class="danger-ghost-btn" data-remove-day="${e.dayNum}" style="padding:4px 9px;font-size:0.76rem">Unstick</button>
-                </td>
-              </tr>
-            `).join("")}
+            ${filtered.map((e) => {
+              const timeStr = formatTimeFromTs(e.ts);
+              const isStuckAction = e.action === "stuck";
+              return `
+                <tr>
+                  <td><span class="log-serial-badge">${e.serial}</span></td>
+                  <td><span class="log-action-pill ${isStuckAction ? "is-stuck" : "is-unstuck"}">${isStuckAction ? "Stuck" : "Unstuck"}</span></td>
+                  <td><span class="log-sticker-pill">#${e.dayNum}</span></td>
+                  <td>${escapeHtml(e.shortLabel)} <small style="color:var(--ink-muted)">(M${e.monthOrder})</small></td>
+                  <td><strong>${formatMoney(e.amount)}</strong></td>
+                  <td>
+                    <div class="log-datetime">
+                      <span>${escapeHtml(formatReadableDate(e.stuckOn))}</span>
+                      ${timeStr ? `<small>${escapeHtml(timeStr)}</small>` : ""}
+                    </div>
+                  </td>
+                  <td style="color:var(--ink-secondary)">${escapeHtml(e.note || "—")}</td>
+                  <td><span class="log-locked-pill" title="Activity log entries cannot be edited or removed">🔒 Locked</span></td>
+                </tr>
+              `;
+            }).join("")}
           </tbody>
         </table>
       `;
@@ -1321,12 +1640,51 @@
       }
     });
 
-    card.querySelectorAll("[data-edit-day]").forEach((btn) => {
-      btn.addEventListener("click", () => openDayModal(Number(btn.dataset.editDay)));
+    card.querySelector("#open-log-filters-btn")?.addEventListener("click", () => {
+      state.clickMode = "details";
+      renderAll();
     });
-    card.querySelectorAll("[data-remove-day]").forEach((btn) => {
-      btn.addEventListener("click", () => applyUnstick(Number(btn.dataset.removeDay)));
-    });
+
+    if (showFilters) {
+      card.querySelectorAll("[data-log-action]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          state.logFilters.action = btn.dataset.logAction;
+          renderLogView(container, model);
+        });
+      });
+      card.querySelector("#log-filter-month")?.addEventListener("change", (e) => {
+        state.logFilters.month = e.target.value;
+        renderLogView(container, model);
+      });
+      card.querySelector("#log-filter-date")?.addEventListener("change", (e) => {
+        state.logFilters.stuckDate = e.target.value;
+        renderLogView(container, model);
+      });
+      card.querySelector("#log-filter-range")?.addEventListener("change", (e) => {
+        state.logFilters.range = e.target.value;
+        renderLogView(container, model);
+      });
+      card.querySelector("#log-filter-sort")?.addEventListener("change", (e) => {
+        state.logFilters.sort = e.target.value;
+        renderLogView(container, model);
+      });
+      card.querySelector("#log-filter-notes-btn")?.addEventListener("click", () => {
+        state.logFilters.notesOnly = !state.logFilters.notesOnly;
+        renderLogView(container, model);
+      });
+      card.querySelector("#log-filter-reset-btn")?.addEventListener("click", () => {
+        state.logQuery = "";
+        state.logFilters = {
+          month: "all",
+          stuckDate: "",
+          range: "all",
+          action: "all",
+          notesOnly: false,
+          sort: "serial-asc",
+        };
+        renderLogView(container, model);
+      });
+    }
 
     container.innerHTML = "";
     container.appendChild(card);
@@ -1349,16 +1707,26 @@
     document.getElementById("day-modal-badge").classList.toggle("is-stuck", Boolean(stuck));
     document.getElementById("day-modal-amount").textContent = formatMoney(entry.amount);
     document.getElementById("day-modal-status").textContent = stuck
-      ? `Stuck (${formatReadableDate(stuck.stuckOn)})`
+      ? `Stuck (${formatDateTime(stuck.stuckOn, stuck.ts)})`
       : "Unstuck";
-    document.getElementById("day-modal-n").textContent = String(entry.dayNum);
-    document.getElementById("day-modal-cum").textContent = formatMoney(entry.cumulativeAmount);
 
-    document.getElementById("day-modal-stuck-date").value = stuck?.stuckOn || state.stickDate || todayISO;
-    document.getElementById("day-modal-note").value = stuck?.note || "";
-    document.getElementById("day-modal-unstick-btn").classList.toggle("hidden", !stuck);
-    document.getElementById("day-modal-save-btn").textContent = stuck
-      ? `Save #${entry.dayNum}`
+    const stuckDateInput = document.getElementById("day-modal-stuck-date");
+    const noteInput = document.getElementById("day-modal-note");
+    const lockedNotice = document.getElementById("day-modal-locked-notice");
+    const unstickBtn = document.getElementById("day-modal-unstick-btn");
+    const cancelBtn = document.getElementById("day-modal-cancel-btn");
+    const saveBtn = document.getElementById("day-modal-save-btn");
+
+    stuckDateInput.value = stuck?.stuckOn || state.stickDate || todayISO;
+    stuckDateInput.disabled = Boolean(stuck);
+    noteInput.value = stuck?.note || "";
+    noteInput.readOnly = Boolean(stuck);
+    noteInput.disabled = Boolean(stuck);
+    lockedNotice.classList.toggle("hidden", !stuck);
+    unstickBtn?.classList.toggle("hidden", !stuck);
+    cancelBtn.classList.toggle("hidden", Boolean(stuck));
+    saveBtn.textContent = stuck
+      ? "Close"
       : `Stick #${entry.dayNum} · ${formatMoney(entry.amount)}`;
 
     document.getElementById("day-modal-backdrop").classList.remove("hidden");
@@ -1403,6 +1771,79 @@
     });
   }
 
+  function openGoalModal() {
+    state.goalDraft = {
+      mode: state.settings.goalMode || "daily",
+      customGoal: state.settings.customGoal || 100000,
+      distribution: state.settings.goalDistribution === "equal" ? "equal" : "scaled",
+    };
+    const model = buildCalendarModel(state.year);
+    const dailyGoal = cumulativeUnits(model.totalDays) * state.settings.unit;
+    document.getElementById("goal-card-daily-amt").textContent = formatMoney(dailyGoal);
+    document.getElementById("goal-currency-prefix").textContent = state.settings.currency || "#";
+    document.getElementById("goal-custom-input").value = String(state.goalDraft.customGoal);
+    updateGoalModalUI();
+    document.getElementById("goal-modal-backdrop").classList.remove("hidden");
+  }
+
+  function closeGoalModal() {
+    document.getElementById("goal-modal-backdrop").classList.add("hidden");
+  }
+
+  function updateGoalModalUI() {
+    const draft = state.goalDraft;
+    const totalDays = buildCalendarModel(state.year).totalDays;
+
+    document.querySelectorAll(".goal-option-card").forEach((card) => {
+      card.classList.toggle("is-active", card.dataset.goalMode === draft.mode);
+    });
+
+    const customPanel = document.getElementById("goal-custom-panel");
+    const distPanel = document.getElementById("goal-dist-panel");
+    customPanel.classList.toggle("hidden", draft.mode !== "custom");
+    distPanel.classList.toggle("hidden", draft.mode === "daily");
+
+    document.querySelectorAll("[data-goal-dist]").forEach((btn) => {
+      btn.classList.toggle("is-active", btn.dataset.goalDist === draft.distribution);
+    });
+
+    const customAmtLabel = document.getElementById("goal-card-custom-amt");
+    if (customAmtLabel) {
+      customAmtLabel.textContent = draft.mode === "custom"
+        ? formatMoney(Math.max(totalDays, Math.round(Number(draft.customGoal) || 100000)))
+        : "Your Amount";
+    }
+
+    const preview = computeDailyAmounts(
+      totalDays,
+      draft.mode,
+      draft.customGoal,
+      draft.distribution,
+      state.settings.unit
+    );
+    const day1 = preview.amounts[0];
+    const day32 = preview.amounts[31];
+    const dayLast = preview.amounts[totalDays - 1];
+    document.getElementById("goal-preview-box").innerHTML = `
+      <div class="goal-preview-item">
+        <span>Day #1</span>
+        <strong>${formatMoney(day1)}</strong>
+      </div>
+      <div class="goal-preview-item">
+        <span>Day #32 (M2)</span>
+        <strong>${formatMoney(day32)}</strong>
+      </div>
+      <div class="goal-preview-item">
+        <span>Day #${totalDays}</span>
+        <strong>${formatMoney(dayLast)}</strong>
+      </div>
+      <div class="goal-preview-item is-total">
+        <span>Exact Goal</span>
+        <strong>${formatMoney(preview.totalGoal)}</strong>
+      </div>
+    `;
+  }
+
   function openSettingsModal() {
     document.getElementById("setting-currency").value = state.settings.currency;
     document.getElementById("setting-unit").value = String(state.settings.unit);
@@ -1437,37 +1878,38 @@
   function exportJSON() {
     const payload = {
       app: "DayStick",
-      version: 1,
+      version: 2,
       year: state.year,
       settings: state.settings,
       stuckMap: state.stuckMap,
+      activityLog: state.activityLog,
       exportedAt: new Date().toISOString(),
     };
     downloadBlob(JSON.stringify(payload, null, 2), `daystick-${state.year}.json`, "application/json");
-    showToast(`Exported daystick-${state.year}.json`, false);
+    showToast(`Exported daystick-${state.year}.json`);
   }
 
   function exportCSV() {
     const model = buildCalendarModel(state.year);
-    const header = ["ContinuousDay", "MonthOrder", "Month", "CalendarDate", "Amount", "Status", "StuckOn", "Note"];
-    const rows = [];
-    for (let d = 1; d <= model.totalDays; d++) {
-      const e = model.daysByNum.get(d);
-      const rec = state.stuckMap[d];
-      const safeNote = (rec?.note || "").replace(/"/g, '""');
-      rows.push([
+    const entries = getSerializedLogEntries(model);
+    const header = ["Serial", "Action", "ContinuousDay", "MonthOrder", "Month", "CalendarDate", "Amount", "LoggedDate", "LoggedTime", "Note"];
+    const rows = entries.map((e) => {
+      const safeNote = (e.note || "").replace(/"/g, '""');
+      return [
+        e.serial,
+        e.action,
         e.dayNum,
         e.monthOrder,
         MONTH_NAMES[e.monthIndex],
         e.iso,
         e.amount,
-        rec ? "Stuck" : "Unstuck",
-        rec?.stuckOn || "",
+        e.stuckOn || "",
+        e.ts ? formatTimeFromTs(e.ts) : "",
         `"${safeNote}"`,
-      ].join(","));
-    }
-    downloadBlob([header.join(","), ...rows].join("\n"), `daystick-${state.year}.csv`, "text/csv;charset=utf-8");
-    showToast(`Exported daystick-${state.year}.csv`, false);
+      ].join(",");
+    });
+    downloadBlob([header.join(","), ...rows].join("\n"), `daystick-${state.year}-log.csv`, "text/csv;charset=utf-8");
+    showToast(`Exported daystick-${state.year}-log.csv`);
   }
 
   function importJSON(file) {
@@ -1484,14 +1926,53 @@
         }
         if (data.year && Number.isInteger(Number(data.year))) {
           state.year = Number(data.year);
+          state.stuckMap = loadYearData(state.year);
+          state.activityLog = loadYearLog(state.year, state.stuckMap);
         }
-        state.stuckMap = data.stuckMap;
+        // Append only new unstuck days & log records (never modify existing logs)
+        let added = 0;
+        for (const [dayKey, rec] of Object.entries(data.stuckMap)) {
+          if (!state.stuckMap[dayKey] && rec && typeof rec === "object") {
+            state.stuckMap[dayKey] = { ...rec };
+            if (!Array.isArray(data.activityLog)) {
+              appendLogEntry({
+                dayNum: Number(dayKey),
+                action: "stuck",
+                amount: Number(dayKey) * state.settings.unit,
+                stuckOn: rec.stuckOn || todayISO,
+                note: rec.note || "",
+                ts: rec.ts || Date.now(),
+              });
+            }
+            added++;
+          }
+        }
+        if (Array.isArray(data.activityLog)) {
+          const existingKeys = new Set(state.activityLog.map((e) => `${e.dayNum}:${e.action}:${e.ts}`));
+          for (const rec of data.activityLog) {
+            const key = `${rec.dayNum}:${rec.action}:${rec.ts}`;
+            if (!existingKeys.has(key)) {
+              appendLogEntry({
+                dayNum: Number(rec.dayNum),
+                action: rec.action === "unstuck" ? "unstuck" : "stuck",
+                amount: Number(rec.amount) || Number(rec.dayNum) * state.settings.unit,
+                stuckOn: rec.stuckOn || todayISO,
+                note: rec.note || "",
+                ts: rec.ts || Date.now(),
+              });
+            }
+          }
+        }
         saveYearData();
         document.getElementById("settings-modal-backdrop").classList.add("hidden");
         renderAll();
-        showToast(`Imported backup for ${state.year}`, false);
+        showToast(
+          added > 0
+            ? `Imported ${added} new sticker${added === 1 ? "" : "s"} for ${state.year}`
+            : `No new stickers to add (existing logs stay locked)`
+        );
       } catch {
-        showToast("Could not import — please pick a valid DayStick JSON file.", false);
+        showToast("Could not import — please pick a valid DayStick JSON file.");
       }
     };
     reader.readAsText(file);
@@ -1508,13 +1989,13 @@
     document.getElementById("prev-year-btn").addEventListener("click", () => {
       state.year -= 1;
       state.stuckMap = loadYearData(state.year);
-      state.undoStack = [];
+      state.activityLog = loadYearLog(state.year, state.stuckMap);
       renderAll();
     });
     document.getElementById("next-year-btn").addEventListener("click", () => {
       state.year += 1;
       state.stuckMap = loadYearData(state.year);
-      state.undoStack = [];
+      state.activityLog = loadYearLog(state.year, state.stuckMap);
       renderAll();
     });
 
@@ -1569,6 +2050,12 @@
       }, 200);
     }
 
+    // Hide/peek toggle for Total Stuck
+    document.getElementById("toggle-total-btn")?.addEventListener("click", () => {
+      state.showTotalStuck = !state.showTotalStuck;
+      renderAll();
+    });
+
     // Quick next unstuck
     document.getElementById("quick-stick-next-btn").addEventListener("click", (e) => {
       const d = Number(e.currentTarget.dataset.day);
@@ -1610,6 +2097,7 @@
     document.getElementById("jump-today-btn").addEventListener("click", () => {
       state.year = todayDate.getFullYear();
       state.stuckMap = loadYearData(state.year);
+      state.activityLog = loadYearLog(state.year, state.stuckMap);
       const offset = (todayDate.getMonth() - state.settings.startMonth + 12) % 12;
       state.focusedMonth = offset;
       renderAll();
@@ -1634,9 +2122,63 @@
       });
     });
 
-    // Header actions
+    // Header actions & Goal selector modal
     document.getElementById("print-btn").addEventListener("click", () => window.print());
     document.getElementById("settings-btn").addEventListener("click", openSettingsModal);
+    document.getElementById("open-goal-btn")?.addEventListener("click", openGoalModal);
+    document.getElementById("goal-modal-close")?.addEventListener("click", () => {
+      state.settings.hasSelectedGoal = true;
+      saveSettings();
+      closeGoalModal();
+    });
+    document.getElementById("goal-modal-backdrop")?.addEventListener("click", (e) => {
+      if (e.target.id === "goal-modal-backdrop") {
+        state.settings.hasSelectedGoal = true;
+        saveSettings();
+        closeGoalModal();
+      }
+    });
+    document.querySelectorAll(".goal-option-card").forEach((card) => {
+      card.addEventListener("click", () => {
+        state.goalDraft.mode = card.dataset.goalMode;
+        updateGoalModalUI();
+      });
+    });
+    document.getElementById("goal-custom-input")?.addEventListener("input", (e) => {
+      state.goalDraft.customGoal = Number(e.target.value) || 0;
+      updateGoalModalUI();
+    });
+    document.querySelectorAll("[data-goal-preset]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const val = Number(btn.dataset.goalPreset);
+        state.goalDraft.mode = "custom";
+        state.goalDraft.customGoal = val;
+        document.getElementById("goal-custom-input").value = String(val);
+        updateGoalModalUI();
+      });
+    });
+    document.querySelectorAll("[data-goal-dist]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.goalDraft.distribution = btn.dataset.goalDist;
+        updateGoalModalUI();
+      });
+    });
+    document.getElementById("goal-apply-btn")?.addEventListener("click", () => {
+      const totalDays = buildCalendarModel(state.year).totalDays;
+      if (state.goalDraft.mode === "custom" && (!Number.isFinite(Number(state.goalDraft.customGoal)) || Number(state.goalDraft.customGoal) < totalDays)) {
+        showToast(`Enter at least ${formatMoney(totalDays)} for ${totalDays} days`);
+        return;
+      }
+      state.settings.goalMode = state.goalDraft.mode;
+      state.settings.customGoal = Math.max(totalDays, Math.round(Number(state.goalDraft.customGoal) || 100000));
+      state.settings.goalDistribution = state.goalDraft.distribution === "equal" ? "equal" : "scaled";
+      state.settings.hasSelectedGoal = true;
+      saveSettings();
+      closeGoalModal();
+      renderAll();
+      const updated = buildCalendarModel(state.year);
+      showToast(`Goal updated: ${formatMoney(updated.totalGoal)}`);
+    });
 
     // Day modal
     document.getElementById("day-modal-close").addEventListener("click", closeDayModal);
@@ -1646,12 +2188,16 @@
     });
     document.getElementById("day-modal-save-btn").addEventListener("click", () => {
       if (!state.activeModalDay) return;
+      if (state.stuckMap[state.activeModalDay]) {
+        closeDayModal();
+        return;
+      }
       const stuckOn = document.getElementById("day-modal-stuck-date").value || state.stickDate;
       const note = document.getElementById("day-modal-note").value.trim();
       applyStickBatch([state.activeModalDay], { stuckOn, note });
       closeDayModal();
     });
-    document.getElementById("day-modal-unstick-btn").addEventListener("click", () => {
+    document.getElementById("day-modal-unstick-btn")?.addEventListener("click", () => {
       if (!state.activeModalDay) return;
       applyUnstick(state.activeModalDay);
       closeDayModal();
@@ -1709,42 +2255,26 @@
       if (file) importJSON(file);
       e.target.value = "";
     });
-    document.getElementById("reset-year-btn").addEventListener("click", () => {
-      const count = Object.keys(state.stuckMap).length;
-      if (count === 0) {
-        showToast("Year is already empty", false);
-        return;
-      }
-      const snapshot = {};
-      for (const [k, v] of Object.entries(state.stuckMap)) {
-        snapshot[k] = { ...v };
-      }
-      state.undoStack.push({ type: "batch", snapshot });
-      state.stuckMap = {};
-      saveYearData();
-      document.getElementById("settings-modal-backdrop").classList.add("hidden");
-      renderAll();
-      showToast(`Cleared ${count} stickers from ${state.year}`, true);
-    });
 
     // Keyboard shortcuts
     document.addEventListener("keydown", (e) => {
       const inInput = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName);
       if (e.key === "Escape") {
         closeDayModal();
+        closeGoalModal();
         document.getElementById("settings-modal-backdrop").classList.add("hidden");
       } else if (e.key === "/" && !inInput) {
         e.preventDefault();
         amountInput.focus();
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !inInput) {
-        e.preventDefault();
-        undoLastAction();
       }
     });
 
     renderAll();
     updateInstallUI();
     registerServiceWorker();
+    if (!state.settings.hasSelectedGoal) {
+      openGoalModal();
+    }
   }
 
   init();

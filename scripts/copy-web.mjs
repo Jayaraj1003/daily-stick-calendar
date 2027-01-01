@@ -15,6 +15,7 @@ const files = [
   "app.js",
   "manifest.webmanifest",
   "sw.js",
+  "privacy.html",
 ];
 
 for (const f of files) {

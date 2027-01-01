@@ -74,10 +74,41 @@
     <main class="main-content">
       <!-- Progress Summary Strip -->
       <section class="summary-card" aria-label="Savings progress summary">
+        <div class="goal-strip">
+          <div class="goal-strip-info">
+            <span class="goal-strip-badge" id="active-goal-badge">Daily Saving</span>
+            <span class="goal-strip-detail" id="active-goal-detail">1 → 365 progressive · Goal ₹66,795</span>
+          </div>
+          <button type="button" class="ghost-btn goal-change-btn" id="open-goal-btn">
+            Change Goal
+          </button>
+        </div>
+
         <div class="stats-grid">
           <div class="stat-item stat-primary">
             <span class="stat-label">Total Stuck</span>
-            <strong class="stat-value" id="stat-total-stuck">₹0</strong>
+            <div class="stat-value-row">
+              <strong class="stat-value is-masked" id="stat-total-stuck">****</strong>
+              <button
+                type="button"
+                class="eye-toggle-btn"
+                id="toggle-total-btn"
+                aria-pressed="false"
+                aria-label="Show total stuck amount"
+                title="Show total stuck amount"
+              >
+                <svg id="eye-icon-open" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/>
+                  <circle cx="12" cy="12" r="3"/>
+                </svg>
+                <svg id="eye-icon-closed" class="hidden" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M17.94 17.94A10.94 10.94 0 0 1 12 19c-7 0-11-7-11-7a21.77 21.77 0 0 1 5.06-5.94"/>
+                  <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 7 11 7a21.8 21.8 0 0 1-2.16 3.19"/>
+                  <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/>
+                  <line x1="1" y1="1" x2="23" y2="23"/>
+                </svg>
+              </button>
+            </div>
             <span class="stat-sub" id="stat-goal-ratio">of ₹66,795 goal</span>
           </div>
           <div class="stat-item">
@@ -168,9 +199,9 @@
           </div>
 
           <div class="filter-pills" id="status-filter-pills" role="group" aria-label="Filter stickers">
-            <button type="button" class="chip-btn is-active" data-filter="all">All</button>
-            <button type="button" class="chip-btn" data-filter="unstuck">Unstuck</button>
-            <button type="button" class="chip-btn" data-filter="stuck">Stuck</button>
+            <button type="button" class="chip-btn is-active" data-filter="all">All <span class="pill-count" id="count-filter-all">365</span></button>
+            <button type="button" class="chip-btn" data-filter="unstuck">Unstuck <span class="pill-count" id="count-filter-unstuck">365</span></button>
+            <button type="button" class="chip-btn" data-filter="stuck">Stuck <span class="pill-count" id="count-filter-stuck">0</span></button>
           </div>
         </div>
 
@@ -224,10 +255,6 @@
               <span>Status</span>
               <strong id="day-modal-status">Unstuck</strong>
             </div>
-            <div class="metric-line">
-              <span>Cumulative (1 → <span id="day-modal-n">32</span>)</span>
-              <strong id="day-modal-cum">₹528</strong>
-            </div>
           </div>
         </div>
 
@@ -240,6 +267,10 @@
           <label for="day-modal-note">Optional note (e.g., where the cash came from)</label>
           <input type="text" id="day-modal-note" maxlength="120" placeholder="Spare change, bonus, coffee saved…" />
         </div>
+
+        <div class="locked-notice hidden" id="day-modal-locked-notice">
+          🔒 Activity log entries are permanent. Unsticking updates the calendar and adds a new log entry.
+        </div>
       </div>
 
       <div class="modal-footer">
@@ -247,6 +278,79 @@
         <div class="modal-footer-right">
           <button type="button" class="ghost-btn" id="day-modal-cancel-btn">Cancel</button>
           <button type="button" class="primary-btn" id="day-modal-save-btn">Stick #32</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Goal Selector Modal (shown on home screen first visit & via Change Goal) -->
+  <div class="modal-backdrop hidden" id="goal-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="goal-modal-title">
+    <div class="modal-card modal-wide">
+      <div class="modal-header">
+        <div>
+          <span class="modal-eyebrow">Choose Your Savings Target</span>
+          <h3 id="goal-modal-title">Select Your Yearly Goal</h3>
+        </div>
+        <button type="button" class="icon-btn" id="goal-modal-close" aria-label="Close goal selector">×</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="goal-options-grid" role="radiogroup" aria-label="Savings goal mode">
+          <button type="button" class="goal-option-card is-active" data-goal-mode="daily">
+            <span class="goal-option-tag">Classic</span>
+            <strong>Daily Saving</strong>
+            <span class="goal-option-amount" id="goal-card-daily-amt">₹66,795</span>
+            <span class="goal-option-desc">Day 1 to 365 progressive steps (Month 2 starts at 32)</span>
+          </button>
+
+          <button type="button" class="goal-option-card" data-goal-mode="lakh">
+            <span class="goal-option-tag">Popular</span>
+            <strong>₹1 Lakh Goal</strong>
+            <span class="goal-option-amount">₹1,00,000</span>
+            <span class="goal-option-desc">Divided across all 365 days using the same calendar</span>
+          </button>
+
+          <button type="button" class="goal-option-card" data-goal-mode="custom">
+            <span class="goal-option-tag">Flexible</span>
+            <strong>Custom Goal</strong>
+            <span class="goal-option-amount" id="goal-card-custom-amt">Your Amount</span>
+            <span class="goal-option-desc">Enter any target to recalculate every day on the calendar</span>
+          </button>
+        </div>
+
+        <div class="goal-custom-panel hidden" id="goal-custom-panel">
+          <div class="form-row">
+            <label for="goal-custom-input">Enter your target goal for the year</label>
+            <div class="amount-input-wrap" style="width:100%">
+              <span class="currency-prefix" id="goal-currency-prefix">₹</span>
+              <input type="number" id="goal-custom-input" min="365" step="1" inputmode="numeric" placeholder="e.g. 50000, 100000, 200000…" />
+            </div>
+          </div>
+          <div class="quick-amounts" style="margin-top:6px">
+            <span class="quick-amt-label">Presets:</span>
+            <button type="button" class="quick-amt-chip" data-goal-preset="25000">₹25k</button>
+            <button type="button" class="quick-amt-chip" data-goal-preset="50000">₹50k</button>
+            <button type="button" class="quick-amt-chip" data-goal-preset="100000">₹1L</button>
+            <button type="button" class="quick-amt-chip" data-goal-preset="200000">₹2L</button>
+            <button type="button" class="quick-amt-chip" data-goal-preset="500000">₹5L</button>
+          </div>
+        </div>
+
+        <div class="goal-dist-panel hidden" id="goal-dist-panel">
+          <span class="goal-dist-label">How to divide across the year</span>
+          <div class="mode-toggle" role="group" aria-label="Distribution method" style="width:100%">
+            <button type="button" class="mode-btn is-active" data-goal-dist="scaled" style="flex:1">Scaled (1 → 365)</button>
+            <button type="button" class="mode-btn" data-goal-dist="equal" style="flex:1">Equal per day</button>
+          </div>
+        </div>
+
+        <div class="goal-preview-box" id="goal-preview-box"></div>
+      </div>
+
+      <div class="modal-footer">
+        <span class="form-help" id="goal-modal-note">You can change your goal anytime without losing logs.</span>
+        <div class="modal-footer-right">
+          <button type="button" class="primary-btn" id="goal-apply-btn">Use This Goal</button>
         </div>
       </div>
     </div>
@@ -336,8 +440,8 @@
               Import JSON
               <input type="file" id="import-json-input" accept="application/json,.json" hidden />
             </label>
-            <button type="button" class="danger-ghost-btn" id="reset-year-btn">Clear Year</button>
           </div>
+          <small class="form-help">Logged stickers are permanent and cannot be modified or deleted. Import only adds new unstuck days.</small>
         </div>
       </div>
     </div>

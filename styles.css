@@ -330,6 +330,25 @@ button {
   border-color: var(--ink);
 }
 
+.pill-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  background: var(--surface-muted);
+  color: var(--ink-secondary);
+}
+
+.chip-btn.is-active .pill-count {
+  background: color-mix(in srgb, var(--surface) 22%, transparent);
+  color: var(--surface);
+}
+
 .main-content {
   display: flex;
   flex-direction: column;
@@ -344,6 +363,162 @@ button {
   border-radius: var(--radius-lg);
   padding: 18px 20px;
   box-shadow: var(--shadow-md);
+}
+
+/* Goal Strip in Summary Card */
+.goal-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-bottom: 12px;
+  margin-bottom: 14px;
+  border-bottom: 1px dashed var(--border);
+}
+
+.goal-strip-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.goal-strip-badge {
+  font-size: 0.74rem;
+  font-weight: 800;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--sticker-soft);
+  color: var(--sticker);
+  border: 1px solid color-mix(in srgb, var(--sticker) 28%, transparent);
+}
+
+.goal-strip-detail {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.goal-change-btn {
+  padding: 5px 11px;
+  font-size: 0.78rem;
+  border-radius: 999px;
+}
+
+/* Goal Selector Modal */
+.goal-options-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.goal-option-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  text-align: left;
+  padding: 14px;
+  border-radius: 16px;
+  border: 1.5px solid var(--border-strong);
+  background: var(--surface-soft);
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease, transform 0.12s ease;
+}
+
+.goal-option-card:hover {
+  border-color: var(--sticker);
+  transform: translateY(-1px);
+}
+
+.goal-option-card.is-active {
+  border-color: var(--sticker);
+  background: var(--sticker-soft);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--sticker) 18%, transparent);
+}
+
+.goal-option-tag {
+  font-size: 0.66rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--ink-muted);
+}
+
+.goal-option-card.is-active .goal-option-tag {
+  background: var(--sticker);
+  color: #fff;
+  border-color: var(--sticker);
+}
+
+.goal-option-card strong {
+  font-size: 0.96rem;
+  margin-top: 2px;
+}
+
+.goal-option-amount {
+  font-size: 1.15rem;
+  font-weight: 800;
+  color: var(--sticker);
+  font-variant-numeric: tabular-nums;
+}
+
+.goal-option-desc {
+  font-size: 0.74rem;
+  color: var(--ink-muted);
+  line-height: 1.3;
+}
+
+.goal-custom-panel,
+.goal-dist-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.goal-dist-label {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--ink-secondary);
+}
+
+.goal-preview-box {
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 12px 14px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.goal-preview-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.goal-preview-item span {
+  font-size: 0.69rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-muted);
+}
+
+.goal-preview-item strong {
+  font-size: 0.92rem;
+  color: var(--ink);
+}
+
+.goal-preview-item.is-total strong {
+  color: var(--sticker);
 }
 
 .stats-grid {
@@ -383,6 +558,44 @@ button {
 
 .stat-primary .stat-value {
   color: var(--sticker);
+}
+
+.stat-value-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.stat-value.is-masked {
+  letter-spacing: 0.14em;
+}
+
+.eye-toggle-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-soft);
+  color: var(--ink-secondary);
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+
+.eye-toggle-btn:hover {
+  background: var(--sticker-soft);
+  border-color: color-mix(in srgb, var(--sticker) 38%, transparent);
+  color: var(--sticker);
+}
+
+.eye-toggle-btn:active {
+  transform: scale(0.93);
+}
+
+.eye-toggle-btn:focus-visible {
+  outline: 2px solid var(--sticker);
+  outline-offset: 2px;
 }
 
 .stat-value small {
@@ -1413,6 +1626,160 @@ button {
   min-width: 240px;
 }
 
+.log-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.log-filter-panel {
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.log-filter-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.log-filter-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--ink-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.log-filter-field select,
+.log-filter-field input[type="date"] {
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  border-radius: 10px;
+  padding: 6px 10px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--ink);
+  text-transform: none;
+  letter-spacing: normal;
+  outline: none;
+}
+
+.log-filter-field select:focus,
+.log-filter-field input[type="date"]:focus {
+  border-color: var(--sticker);
+}
+
+.log-filter-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 0.78rem;
+  color: var(--ink-secondary);
+}
+
+.log-filter-toggles {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.log-serial-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  color: var(--ink-secondary);
+  font-size: 0.78rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.log-datetime {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.log-datetime small {
+  font-size: 0.74rem;
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+}
+
+.log-locked-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  color: var(--ink-muted);
+  font-size: 0.73rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.log-action-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 0.73rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.log-action-pill.is-stuck {
+  background: var(--sticker-soft);
+  color: var(--sticker);
+}
+
+.log-action-pill.is-unstuck {
+  background: var(--amber-soft);
+  color: #b45309;
+}
+
+[data-theme="dark"] .log-action-pill.is-unstuck {
+  color: #fcd34d;
+}
+
+.locked-notice {
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 9px 12px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.form-row input:disabled,
+.form-row input[readonly] {
+  opacity: 0.78;
+  cursor: default;
+}
+
 .log-table-wrap {
   overflow-x: auto;
 }
@@ -1956,6 +2323,20 @@ button {
   }
   .settings-grid {
     grid-template-columns: 1fr;
+  }
+  .goal-options-grid {
+    grid-template-columns: 1fr;
+  }
+  .goal-preview-box {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .log-filter-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+  .log-header-actions,
+  .log-search {
+    width: 100%;
+    min-width: 0;
   }
   .toolbar-hint {
     display: none;
