@@ -1,4 +1,4 @@
-const CACHE_NAME = "daystick-v8";
+const CACHE_NAME = "daystick-v9";
 const PRECACHE_ASSETS = [
   "./",
   "./index.html",

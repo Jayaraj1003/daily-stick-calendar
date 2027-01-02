@@ -1,0 +1,7 @@
+node_modules
+android
+.git
+.github
+scripts
+server.mjs
+package-lock.json

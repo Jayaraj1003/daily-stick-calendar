@@ -112,8 +112,10 @@
     return timePart ? `${datePart} · ${timePart}` : datePart;
   }
 
+  const moneyFormat = new Intl.NumberFormat("en-IN");
+
   function formatMoney(amount, withSymbol = true) {
-    const formatted = Number(amount).toLocaleString("en-IN");
+    const formatted = moneyFormat.format(Number(amount));
     if (!withSymbol || !state.settings.currency) return formatted;
     return `${state.settings.currency}${formatted}`;
   }
@@ -255,7 +257,7 @@
         // Put +1 on the first `rem` days (or last `rem` — putting on last keeps small-to-large progression!)
         arr[i] = i >= totalDays - rem ? base + 1 : base;
       }
-      return { amounts: arr, totalGoal, targetMode: goalMode, distribution: "equal" };
+      return { amounts: arr, totalGoal: targetGoal, targetMode: goalMode, distribution: "equal" };
     }
 
     // Proportional / Largest Remainder apportionment (weights 1..totalDays)
@@ -279,7 +281,7 @@
       arr[fracs[i].idx] += 1;
     }
 
-    return { amounts: arr, totalGoal, targetMode: goalMode, distribution: "scaled" };
+    return { amounts: arr, totalGoal: targetGoal, targetMode: goalMode, distribution: "scaled" };
   }
 
   function getActiveGoalTarget(totalDays, opts = state.settings) {
@@ -288,7 +290,17 @@
     return computeDailyAmounts(totalDays, mode, opts.customGoal, dist, opts.unit);
   }
 
+  // Reuse the last calendar until something that affects it changes.
+  let modelCache = null;
+
   function buildCalendarModel(year, startMonth = state.settings.startMonth) {
+    const s = state.settings;
+    const key = JSON.stringify([year, startMonth, s.goalMode, s.goalDistribution, s.customGoal, s.unit]);
+    if (modelCache?.key !== key) modelCache = { key, model: createCalendarModel(year, startMonth) };
+    return modelCache.model;
+  }
+
+  function createCalendarModel(year, startMonth) {
     const months = [];
     const daysByNum = new Map();
     let totalDays = 0;
@@ -366,6 +378,7 @@
       return {
         ...defaultSettings,
         ...parsed,
+        currency: String(parsed.currency ?? defaultSettings.currency).replace(/[<>&"']/g, "").slice(0, 4),
         unit: Math.max(1, Math.floor(Number(parsed.unit) || 1)),
         startMonth: Math.min(11, Math.max(0, Math.floor(Number(parsed.startMonth) || 0))),
         weekStart: parsed.weekStart === 1 ? 1 : 0,
@@ -1923,6 +1936,7 @@
         if (data.settings) {
           state.settings = { ...defaultSettings, ...data.settings };
           saveSettings();
+          state.settings = loadSettings(); // apply the same checks as on startup
         }
         if (data.year && Number.isInteger(Number(data.year))) {
           state.year = Number(data.year);
